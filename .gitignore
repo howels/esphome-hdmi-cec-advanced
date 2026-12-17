@@ -1,0 +1,9 @@
+.esphome/
+**/.esphome/
+secrets.yaml
+*.bin
+*.elf
+__pycache__/
+*.pyc
+.vscode/
+.idea/

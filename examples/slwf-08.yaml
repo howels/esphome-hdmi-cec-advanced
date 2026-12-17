@@ -1,0 +1,446 @@
+# HDMI-CEC AVR example for the SLWF-08, tested on a Sony STR-DN1060.
+# Copy secrets.yaml.example to secrets.yaml before flashing.
+# The media_player entity carries volume, mute and power.
+# Input names are text entities. The Input select shows the friendly name
+# when one is set, otherwise the physical address.
+# Defaults: 0.0.0.0 is TV (ARC), 3.1.0.0 is SATV/CD.
+# Menu keys go to Tuner 1 at logical address 3. Volume keys go to address 5.
+
+esphome:
+  name: slwf-08-hdmi-cec
+  friendly_name: SLWF-08 HDMI-CEC
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          id(avr).set_status(id(amp_power_on), id(amp_volume), id(amp_muted));
+          id(avr).rebuild_labels();
+          id(avr).adopt_label(id(amp_source));
+
+esp8266:
+  board: esp01_1m
+
+logger:
+
+api:
+  encryption:
+    key: !secret slwf_08_api_key
+  actions:
+    - action: hdmi_cec_send
+      variables:
+        cec_destination: int
+        cec_data: int[]
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return cec_destination;
+            data: !lambda return std::vector<uint8_t>(cec_data.begin(), cec_data.end());
+    - action: amp_refresh
+      then:
+        - script.execute: amp_refresh
+    - action: amp_set_volume
+      variables:
+        level: int
+      then:
+        - script.execute:
+            id: amp_set_volume
+            level: !lambda return level;
+
+ota:
+  - platform: esphome
+    password: !secret slwf_08_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Slwf-08-Hdmi-Cec"
+    password: !secret slwf_08_ap_password
+
+captive_portal:
+
+external_components:
+  - source: github://Palakis/esphome-hdmi-cec
+  - source:
+      type: local
+      path: ../components
+
+globals:
+  - id: amp_volume
+    type: int
+    restore_value: no
+    initial_value: "-1"
+  - id: amp_muted
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: amp_power_on
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: amp_source
+    type: std::string
+    restore_value: yes
+    initial_value: '"unknown"'
+  - id: amp_target_volume
+    type: int
+    restore_value: no
+    initial_value: "-1"
+  - id: amp_volume_steps
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: amp_volume_prev
+    type: int
+    restore_value: no
+    initial_value: "-1"
+
+hdmi_cec:
+  id: cec
+  pin: GPIO14
+  address: 0xE
+  physical_address: 0x4000
+  osd_name: "ESPHOME"
+  promiscuous_mode: true
+  monitor_mode: false
+
+  on_message:
+    - then:
+        - homeassistant.event:
+            event: esphome.hdmi_cec
+            data:
+              source: !lambda return source;
+              destination: !lambda return destination;
+              opcode: !lambda "return data.size() ? data[0] : 0;"
+              raw: !lambda return hdmi_cec::Frame(source, destination, data).to_string(true);
+              translated: !lambda return hdmi_cec::Frame(source, destination, data).to_string();
+        - lambda: |-
+            hdmi_cec::Frame frame = hdmi_cec::Frame(source, destination, data);
+            id(cec_raw_message).publish_state(frame.to_string(true));
+            id(cec_translated_message).publish_state(frame.to_string());
+
+            if (data.empty()) return;
+            const uint8_t opcode = data[0];
+
+            if (opcode == 0x00 && data.size() >= 3 && destination == id(cec).address()) {
+              id(avr).note_feature_abort(source, data[1], data[2]);
+            }
+
+            // Keep the adapter visible. A catch-all trigger suppresses Palakis built-in replies.
+            if (destination == 0x0E) {
+              if (opcode == 0x83) {
+                id(cec).send(0x0E, 0x0F, {0x84, 0x40, 0x00, 0x0E});
+              } else if (opcode == 0x46) {
+                id(cec).send(0x0E, source, {0x47, 'E', 'S', 'P', 'H', 'O', 'M', 'E'});
+              } else if (opcode == 0x8F) {
+                id(cec).send(0x0E, source, {0x90, 0x00});
+              } else if (opcode == 0x9F) {
+                id(cec).send(0x0E, source, {0x9E, 0x04});
+              }
+            }
+
+            if (source == 0x05 || source == 0x03) {
+              if (opcode == 0x7A && data.size() >= 2) {
+                const uint8_t status = data[1];
+                id(amp_muted) = (status & 0x80) != 0;
+                id(amp_volume) = status & 0x7F;
+                id(amp_volume_sensor).publish_state(id(amp_volume));
+                id(amp_mute_sensor).publish_state(id(amp_muted));
+                id(avr).set_status(id(amp_power_on), id(amp_volume), id(amp_muted));
+              } else if (opcode == 0x90 && data.size() >= 2) {
+                id(amp_power_on) = (data[1] == 0x00);
+                id(amp_power_sensor).publish_state(id(amp_power_on));
+                id(avr).set_status(id(amp_power_on), id(amp_volume), id(amp_muted));
+              }
+            }
+
+            if (opcode == 0x80 && data.size() >= 5 && (source == 0x05 || source == 0x03)) {
+              id(avr).note_physical_address(data[3], data[4]);
+            } else if (opcode == 0x81 && data.size() >= 3 && (source == 0x05 || source == 0x03)) {
+              id(avr).note_physical_address(data[1], data[2]);
+            } else if (opcode == 0x82 && data.size() >= 3 &&
+                       (source == 0x00 || source == 0x03 || source == 0x05)) {
+              id(avr).note_physical_address(data[1], data[2]);
+            } else if (opcode == 0xC0 && source == 0x05) {
+              id(avr).note_tv_arc();
+            }
+
+script:
+  - id: amp_key
+    parameters:
+      code: int
+    then:
+      - hdmi_cec.send:
+          destination: 0x5
+          data: !lambda return std::vector<uint8_t>{0x44, static_cast<uint8_t>(code)};
+      - delay: 120ms
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x45]
+
+  # AVR GUI keys. The TV already sends these to Tuner 1.
+  - id: gui_key
+    parameters:
+      code: int
+    then:
+      - hdmi_cec.send:
+          destination: 0x3
+          data: !lambda return std::vector<uint8_t>{0x44, static_cast<uint8_t>(code)};
+      - delay: 120ms
+      - hdmi_cec.send:
+          destination: 0x3
+          data: [0x45]
+
+  - id: amp_refresh
+    then:
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x8F]
+      - delay: 200ms
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x71]
+      - delay: 200ms
+      - hdmi_cec.send:
+          destination: 0xF
+          data: [0x85]
+
+  - id: amp_set_volume
+    parameters:
+      level: int
+    then:
+      - lambda: |-
+          int target = level;
+          if (target < 0) target = 0;
+          if (target > 100) target = 100;
+          id(amp_target_volume) = target;
+          id(amp_volume_steps) = 0;
+          id(amp_volume_prev) = id(amp_volume);
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x71]
+      - delay: 300ms
+      - while:
+          condition:
+            lambda: |-
+              if (id(amp_volume) < 0 || id(amp_target_volume) < 0) return false;
+              if (id(amp_volume) == id(amp_target_volume)) return false;
+              if (id(amp_volume_steps) >= 80) return false;
+              // One key can move 1 or 2. Stop if the last step crossed the target.
+              if (id(amp_volume_steps) > 0) {
+                const int prev = id(amp_volume_prev);
+                const int now = id(amp_volume);
+                const int target = id(amp_target_volume);
+                if ((prev < target && now > target) || (prev > target && now < target)) return false;
+                if (now == prev) return false;
+              }
+              return true;
+          then:
+            - lambda: id(amp_volume_prev) = id(amp_volume);
+            - if:
+                condition:
+                  lambda: return id(amp_volume) < id(amp_target_volume);
+                then:
+                  - script.execute:
+                      id: amp_key
+                      code: 0x41
+                else:
+                  - script.execute:
+                      id: amp_key
+                      code: 0x42
+            - lambda: id(amp_volume_steps) += 1;
+            - delay: 180ms
+            - hdmi_cec.send:
+                destination: 0x5
+                data: [0x71]
+            - delay: 250ms
+
+interval:
+  - interval: 30s
+    then:
+      - script.execute: amp_refresh
+
+sensor:
+  - platform: template
+    name: "Amp CEC Volume"
+    id: amp_volume_sensor
+    accuracy_decimals: 0
+    update_interval: never
+
+binary_sensor:
+  - platform: template
+    name: "Amp CEC Mute"
+    id: amp_mute_sensor
+  - platform: template
+    name: "Amp CEC Power"
+    id: amp_power_sensor
+
+text_sensor:
+  - platform: template
+    name: "HDMI CEC Raw Message"
+    id: cec_raw_message
+    update_interval: never
+  - platform: template
+    name: "HDMI CEC Translated Message"
+    id: cec_translated_message
+    update_interval: never
+  - platform: template
+    name: "Amp CEC Source"
+    id: amp_source_sensor
+    update_interval: never
+
+hdmi_avr:
+  id: avr
+  cec_id: cec
+  audio_address: 0x05
+  volume_script: amp_set_volume
+  source_sensor: amp_source_sensor
+  media_player:
+    id: amp_player
+    name: "STR-DN1060"
+  source_select:
+    id: amp_source_set
+    name: "Input"
+  inputs:
+    - physical_address: "0.0.0.0"
+      default: "TV (ARC)"
+    - physical_address: "3.0.0.0"
+    - physical_address: "3.1.0.0"
+      default: "SATV/CD"
+    - physical_address: "3.2.0.0"
+    - physical_address: "3.3.0.0"
+    - physical_address: "3.4.0.0"
+    - physical_address: "3.5.0.0"
+
+# Home Assistant lists device entities by name, so these follow that order.
+button:
+  - platform: template
+    name: "Amp menu"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x0A
+
+  - platform: template
+    name: "Back"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x0D
+
+  - platform: template
+    name: "Display"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x35
+
+  - platform: template
+    name: "Down"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x02
+
+  - platform: template
+    name: "Enter"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x00
+
+  - platform: template
+    name: "Home"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x09
+
+  - platform: template
+    name: "Left"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x03
+
+  - platform: template
+    name: "Mute"
+    on_press:
+      - script.execute:
+          id: amp_key
+          code: 0x43
+      - delay: 200ms
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x71]
+
+  - platform: template
+    name: "Options"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x0B
+
+  - platform: template
+    name: "Power off"
+    on_press:
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x36]
+      - delay: 400ms
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x8F]
+
+  - platform: template
+    name: "Power on"
+    on_press:
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x44, 0x6D]
+      - delay: 120ms
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x45]
+      - delay: 400ms
+      - script.execute: amp_refresh
+
+  - platform: template
+    name: "Refresh"
+    on_press:
+      - script.execute: amp_refresh
+
+  - platform: template
+    name: "Right"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x04
+
+  - platform: template
+    name: "Up"
+    on_press:
+      - script.execute:
+          id: gui_key
+          code: 0x01
+
+  - platform: template
+    name: "Volume down"
+    on_press:
+      - script.execute:
+          id: amp_key
+          code: 0x42
+      - delay: 200ms
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x71]
+
+  - platform: template
+    name: "Volume up"
+    on_press:
+      - script.execute:
+          id: amp_key
+          code: 0x41
+      - delay: 200ms
+      - hdmi_cec.send:
+          destination: 0x5
+          data: [0x71]
