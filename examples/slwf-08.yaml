@@ -60,9 +60,8 @@ captive_portal:
 
 external_components:
   - source: github://Palakis/esphome-hdmi-cec
-  - source:
-      type: local
-      path: ../components
+  - source: github://howels/esphome-hdmi-cec-advanced
+    components: [hdmi_avr]
 
 globals:
   - id: amp_volume

@@ -1,6 +1,8 @@
-# esphome-hdmi-advanced
+# esphome-hdmi-cec-advanced
 
 ESPHome component `hdmi_avr` for an HDMI-CEC audio system. The adapter publishes a Home Assistant media player for power, volume, mute, play, pause, next and previous, plus an input select and renameable input names.
+
+The repository is `https://github.com/howels/esphome-hdmi-cec-advanced`. Clone it with `git@github.com:howels/esphome-hdmi-cec-advanced.git`.
 
 The example targets the SMLIGHT SLWF-08 and a Sony STR-DN1060. CEC receive, absolute volume stepping and the menu keys still live in the example YAML. The component owns the media player, the input names and the input select.
 
@@ -31,6 +33,10 @@ Input names are Home Assistant text entities. The Input select shows the friendl
 ## Configuration
 
 ```yaml
+external_components:
+  - source: github://howels/esphome-hdmi-cec-advanced
+    components: [hdmi_avr]
+
 hdmi_avr:
   id: avr
   cec_id: cec
@@ -47,6 +53,8 @@ hdmi_avr:
     - physical_address: "3.1.0.0"
       default: "SATV/CD"
 ```
+
+`github://howels/esphome-hdmi-cec-advanced` is the ESPHome source for `git@github.com:howels/esphome-hdmi-cec-advanced.git`. A local checkout can replace that source with `type: local` and `path` set to the checkout `components` directory.
 
 `volume_script` must accept one `int` level. The boot probe calls that script only when `0x73` is unavailable. `inputs` lists the physical addresses the select can choose. The component sends CEC frames from the logical address of `cec_id`. The example YAML must pass Feature Abort frames from the audio system to `note_feature_abort`, and Active Source frames to `note_active_source`.
 
