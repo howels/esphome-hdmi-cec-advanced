@@ -54,7 +54,11 @@ media_player::MediaPlayerTraits HdmiAvrPlayer::get_traits() {
                              media_player::MediaPlayerEntityFeature::BROWSE_MEDIA |
                              media_player::MediaPlayerEntityFeature::STOP |
                              media_player::MediaPlayerEntityFeature::MEDIA_ANNOUNCE);
-  traits.add_feature_flags(media_player::MediaPlayerEntityFeature::VOLUME_STEP);
+  traits.add_feature_flags(media_player::MediaPlayerEntityFeature::VOLUME_STEP |
+                           media_player::MediaPlayerEntityFeature::PLAY |
+                           media_player::MediaPlayerEntityFeature::PAUSE |
+                           media_player::MediaPlayerEntityFeature::NEXT_TRACK |
+                           media_player::MediaPlayerEntityFeature::PREVIOUS_TRACK);
   traits.set_supports_turn_off_on(true);
   return traits;
 }
@@ -91,6 +95,21 @@ void HdmiAvrPlayer::control(const media_player::MediaPlayerCall &call) {
       break;
     case media_player::MEDIA_PLAYER_COMMAND_TURN_OFF:
       this->parent_->set_power(false);
+      break;
+    case media_player::MEDIA_PLAYER_COMMAND_PLAY:
+      this->parent_->play();
+      break;
+    case media_player::MEDIA_PLAYER_COMMAND_PAUSE:
+      this->parent_->pause();
+      break;
+    case media_player::MEDIA_PLAYER_COMMAND_TOGGLE:
+      this->parent_->play_pause();
+      break;
+    case media_player::MEDIA_PLAYER_COMMAND_NEXT:
+      this->parent_->next_track();
+      break;
+    case media_player::MEDIA_PLAYER_COMMAND_PREVIOUS:
+      this->parent_->previous_track();
       break;
     default:
       break;
@@ -242,7 +261,14 @@ void HdmiAvr::note_physical_address(uint8_t hi, uint8_t lo) {
   this->publish_source_();
 }
 
-void HdmiAvr::note_tv_arc() { this->note_physical_address(0x00, 0x00); }
+void HdmiAvr::note_active_source(uint8_t logical, uint8_t hi, uint8_t lo) {
+  if (logical < 0x0F) {
+    this->active_logical_ = logical;
+  }
+  this->note_physical_address(hi, lo);
+}
+
+void HdmiAvr::note_tv_arc() { this->note_active_source(0x00, 0x00, 0x00); }
 
 void HdmiAvr::select_label(const std::string &label) {
   HdmiAvrInput *input = this->find_label_(label);
@@ -251,6 +277,7 @@ void HdmiAvr::select_label(const std::string &label) {
     return;
   }
   this->current_pa_ = input->physical_address;
+  this->active_logical_ = 0xFF;
   this->save_physical_address_();
   this->send_(0x0F, {0x86, static_cast<uint8_t>((input->physical_address >> 8) & 0xFF),
                     static_cast<uint8_t>(input->physical_address & 0xFF)});
@@ -376,7 +403,7 @@ void HdmiAvr::set_volume_level(float level) {
 }
 
 void HdmiAvr::volume_step(bool up) {
-  this->send_key_(up ? 0x41 : 0x42);
+  this->send_key_(this->audio_address_, up ? 0x41 : 0x42);
   this->set_timeout("volume_status", 250, [this]() { this->send_(this->audio_address_, {0x71}); });
 }
 
@@ -384,9 +411,19 @@ void HdmiAvr::set_muted(bool muted) {
   if (this->muted_ == muted) {
     return;
   }
-  this->send_key_(0x43);
+  this->send_key_(this->audio_address_, 0x43);
   this->set_timeout("mute_status", 250, [this]() { this->send_(this->audio_address_, {0x71}); });
 }
+
+void HdmiAvr::play() { this->transport_key_(0x44); }
+
+void HdmiAvr::pause() { this->transport_key_(0x46); }
+
+void HdmiAvr::play_pause() { this->transport_key_(0x61); }
+
+void HdmiAvr::next_track() { this->transport_key_(0x4B); }
+
+void HdmiAvr::previous_track() { this->transport_key_(0x4C); }
 
 void HdmiAvr::set_power(bool on) {
   if (on) {
@@ -411,12 +448,26 @@ void HdmiAvr::send_(uint8_t destination, const std::vector<uint8_t> &data) {
   }
 }
 
-void HdmiAvr::send_key_(uint8_t code) {
-  this->send_(this->audio_address_, {0x44, code});
+void HdmiAvr::send_key_(uint8_t destination, uint8_t code) {
+  this->send_(destination, {0x44, code});
   // A shared timeout name would cancel the previous release if two keys overlap.
   char timeout_name[16];
   snprintf(timeout_name, sizeof(timeout_name), "key_rel_%u", this->key_release_seq_++);
-  this->set_timeout(timeout_name, 120, [this]() { this->send_(this->audio_address_, {0x45}); });
+  this->set_timeout(timeout_name, 120, [this, destination]() { this->send_(destination, {0x45}); });
+}
+
+void HdmiAvr::transport_key_(uint8_t code) {
+  const uint8_t destination = this->playback_address_();
+  ESP_LOGI(TAG, "Transport key 0x%02X to logical address 0x%02X", code, destination);
+  this->send_key_(destination, code);
+}
+
+uint8_t HdmiAvr::playback_address_() const {
+  // Playback keys belong to the active source. The TV is the fallback remote target.
+  if (this->active_logical_ < 0x0F) {
+    return this->active_logical_;
+  }
+  return 0x00;
 }
 
 }  // namespace esphome::hdmi_avr

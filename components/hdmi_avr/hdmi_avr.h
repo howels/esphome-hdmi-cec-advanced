@@ -75,6 +75,7 @@ class HdmiAvr : public Component {
   float get_setup_priority() const override { return setup_priority::DATA; }
 
   void note_physical_address(uint8_t hi, uint8_t lo);
+  void note_active_source(uint8_t logical, uint8_t hi, uint8_t lo);
   void note_tv_arc();
   void set_status(bool power_on, int volume, bool muted);
   void rebuild_labels();
@@ -84,6 +85,11 @@ class HdmiAvr : public Component {
   void volume_step(bool up);
   void set_muted(bool muted);
   void set_power(bool on);
+  void play();
+  void pause();
+  void play_pause();
+  void next_track();
+  void previous_track();
   void note_feature_abort(uint8_t source, uint8_t opcode, uint8_t reason);
   bool is_muted() const { return this->muted_; }
 
@@ -96,8 +102,10 @@ class HdmiAvr : public Component {
   void save_physical_address_();
   void refresh_api_clients_();
   void send_(uint8_t destination, const std::vector<uint8_t> &data);
-  void send_key_(uint8_t code);
+  void send_key_(uint8_t destination, uint8_t code);
+  void transport_key_(uint8_t code);
   uint8_t source_address_();
+  uint8_t playback_address_() const;
   void start_volume_probe_();
   void send_volume_probe_(uint8_t level);
   void finish_volume_probe_(bool supported);
@@ -117,6 +125,7 @@ class HdmiAvr : public Component {
   ESPPreferenceObject pa_pref_;
   std::string published_options_;
   uint16_t current_pa_{0xFFFF};
+  uint8_t active_logical_{0xFF};
   uint8_t key_release_seq_{0};
   bool api_ready_{false};
   bool power_on_{false};

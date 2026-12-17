@@ -1,6 +1,6 @@
 # HDMI-CEC AVR example for the SLWF-08, tested on a Sony STR-DN1060.
 # Copy secrets.yaml.example to secrets.yaml before flashing.
-# The media_player entity carries volume, mute and power.
+# The media_player entity carries volume, mute, power, play, pause, next and previous.
 # Input names are text entities. The Input select shows the friendly name
 # when one is set, otherwise the physical address.
 # Defaults: 0.0.0.0 is TV (ARC), 3.1.0.0 is SATV/CD.
@@ -157,9 +157,8 @@ hdmi_cec:
               id(avr).note_physical_address(data[3], data[4]);
             } else if (opcode == 0x81 && data.size() >= 3 && (source == 0x05 || source == 0x03)) {
               id(avr).note_physical_address(data[1], data[2]);
-            } else if (opcode == 0x82 && data.size() >= 3 &&
-                       (source == 0x00 || source == 0x03 || source == 0x05)) {
-              id(avr).note_physical_address(data[1], data[2]);
+            } else if (opcode == 0x82 && data.size() >= 3) {
+              id(avr).note_active_source(source, data[1], data[2]);
             } else if (opcode == 0xC0 && source == 0x05) {
               id(avr).note_tv_arc();
             }

@@ -1,6 +1,6 @@
 # esphome-hdmi-advanced
 
-ESPHome component `hdmi_avr` for an HDMI-CEC audio system. The adapter publishes a Home Assistant media player for power, volume and mute, plus an input select and renameable input names.
+ESPHome component `hdmi_avr` for an HDMI-CEC audio system. The adapter publishes a Home Assistant media player for power, volume, mute, play, pause, next and previous, plus an input select and renameable input names.
 
 The example targets the SMLIGHT SLWF-08 and a Sony STR-DN1060. CEC receive, absolute volume stepping and the menu keys still live in the example YAML. The component owns the media player, the input names and the input select.
 
@@ -21,6 +21,8 @@ esphome compile examples/slwf-08.yaml
 ```
 
 The media player accepts a volume level from 0 to 100. At boot the component sends Set Audio Volume Level (`0x73`) with operand `0x7F`, which CEC 2.1 defines as no volume change. If the amplifier Feature Aborts that opcode, volume changes step Volume Up (`0x41`) and Volume Down (`0x42`) and read Report Audio Status (`0x7A`). If the probe is not aborted, later absolute sets use `0x73`. The tested STR-DN1060 Feature Aborts `0x73` with reason `0x00`, so that amplifier uses the volume keys.
+
+Play, pause, next and previous are CEC User Control codes. Play is `0x44`, Pause is `0x46`, Forward is `0x4B` and Backward is `0x4C`. A play/pause toggle sends Pause-Play Function `0x61`. Those keys go to the logical address that last sent Active Source (`0x82`). If no Active Source has been seen, they go to the TV at logical address 0. They do not go to the audio system.
 
 Input names are Home Assistant text entities. The Input select shows the friendly name when one is set, otherwise the physical address. Duplicate names fall back to the address.
 
@@ -46,7 +48,7 @@ hdmi_avr:
       default: "SATV/CD"
 ```
 
-`volume_script` must accept one `int` level. The boot probe calls that script only when `0x73` is unavailable. `inputs` lists the physical addresses the select can choose. The component sends CEC frames from the logical address of `cec_id`. The example YAML must pass Feature Abort frames from the audio system to `note_feature_abort`.
+`volume_script` must accept one `int` level. The boot probe calls that script only when `0x73` is unavailable. `inputs` lists the physical addresses the select can choose. The component sends CEC frames from the logical address of `cec_id`. The example YAML must pass Feature Abort frames from the audio system to `note_feature_abort`, and Active Source frames to `note_active_source`.
 
 ## Licence
 
